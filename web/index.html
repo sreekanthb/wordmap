@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore words by semantic direction.">
+    <title>WordMap</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body class="home-mode">
+    <div class="site-shell">
+      <header class="search-region">
+        <a class="brand" href="/" data-home-link>WordMap</a>
+        <p class="tagline">Explore words by semantic direction.</p>
+        <div class="search-control">
+          <label class="visually-hidden" for="word-search">Search WordMap</label>
+          <input
+            id="word-search"
+            type="search"
+            placeholder="Search for a word…"
+            autocomplete="off"
+            spellcheck="false"
+            role="combobox"
+            aria-label="Search WordMap"
+            aria-autocomplete="list"
+            aria-controls="search-results"
+            aria-expanded="false"
+          >
+          <div id="search-results" class="suggestions" role="listbox" hidden></div>
+        </div>
+        <p id="navigation-status" class="navigation-status" role="status" aria-live="polite"></p>
+      </header>
+      <main id="app" tabindex="-1"></main>
+    </div>
+    <noscript>WordMap requires JavaScript for semantic navigation.</noscript>
+  </body>
+</html>

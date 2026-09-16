@@ -1,0 +1,6 @@
+/target/
+/wordmap.sqlite3
+/wordmap.sqlite3-shm
+/wordmap.sqlite3-wal
+/.wordmap-work/
+.DS_Store
