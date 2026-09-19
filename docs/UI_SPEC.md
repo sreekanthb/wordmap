@@ -1,8 +1,8 @@
-# UI Specification — Graph-First WordMap
+# UI Specification — Graph-First VocabNav
 
 ## Product interaction
 
-WordMap is not a dictionary page with lists of related words. The primary interface is a **semantic graph centered on the selected word sense**.
+VocabNav is not a dictionary page with lists of related words. The primary interface is a **semantic graph centered on the selected word sense**.
 
 The user searches for a word once, then explores vocabulary by moving through named semantic directions. Each navigation action recenters the graph around the selected neighboring sense.
 
@@ -30,7 +30,7 @@ Use only:
 - CSS
 - vanilla JavaScript
 - browser DOM APIs
-- SVG for the semantic graph
+- SVG for the Semantic Compass only; category browsing uses HTML and CSS
 
 Do not add:
 
@@ -50,7 +50,7 @@ The initial application state is deliberately minimal.
 
 ```text
 
-                         WORDMAP
+                         VOCABNAV
 
                  ┌──────────────────────┐
                  │ Search for a word…   │
@@ -70,11 +70,7 @@ Requirements:
 - no graph is shown before a word is selected
 - no chatbot prompt or natural-language question box
 
-Optional subtitle:
-
-```text
-Explore words by semantic direction.
-```
+The VocabNav lockup uses the tagline `Navigate Vocabulary`.
 
 Do not add onboarding cards or dashboard chrome around the search state.
 
@@ -86,14 +82,20 @@ After selecting a word:
 
 1. URL becomes `/word/<word>` with a sense query parameter when needed.
 2. Search control moves to / remains in a compact top bar.
-3. The graph fills the main viewport beneath the top bar.
+3. On desktop, the Semantic Compass fills the left panel beneath the breadcrumb, and a visible meanings panel sits on the right. On narrow screens the meanings panel follows the Compass.
+
+A staged mapping run may be inspected with `?run=<id>` on the word or category
+page. This is an explicit preview, not activation: a small notice names the run
+and offers a return to the active map. Search, sense selection, breadcrumb, and
+neighbor links keep the preview run while navigating. The normal URL remains
+unchanged and continues to show only the active generated layer.
 4. The selected sense becomes the focal node at the graph center.
 
 Conceptually:
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
-│ WORDMAP      [ Search WordMap…                         ]     │
+│ VOCABNAV     [ Search VocabNav…                        ]     │
 ├─────────────────────────────────────────────────────────────┤
 │ Feeling › Emotion › Negative emotion › Anger                │
 │                                                             │
@@ -205,13 +207,21 @@ Layout must be semantic and deterministic, not physics based.
 
 For each visible direction:
 
-- assign an angle/spoke around the focal node
-- place the nearest semantic neighbor closest to the focal node
-- place stronger/farther neighbors progressively farther along the same direction
+- assign a distinct curved fan-blade path around the focal node instead of relying on vertical or straight axes
+- place the nearest semantic neighbor closest to the focal node along that path
+- place stronger/farther neighbors progressively farther along the same curved path
+- end each visible path at its farthest displayed word node rather than extending it toward the direction label
 - preserve ordering supplied by the backend
 - avoid node/label overlap through simple collision adjustment
 
 For a bipolar axis, render both poles on the same line through the focal node.
+
+Render one complete direction label at each visible path end. Combine a generic
+pole label with its direction name (`Stronger intensity`, `Weaker intensity`).
+Keep an already-complete semantic phrase by itself (`More injustice specific`,
+`Less injustice specific`). Do not split the direction name and pole meaning
+across separate labels. Render the complete axis label as plain text without a
+pill, border, or background.
 
 The graph must remain understandable even if exact geometric distance is only ordinal.
 
@@ -221,7 +231,7 @@ The graph must remain understandable even if exact geometric distance is only or
 
 # 4. Semantic delta
 
-A major WordMap interaction is explaining **what changed semantically between two neighboring words**.
+A major VocabNav interaction is explaining **what changed semantically between two neighboring words**.
 
 Example:
 
@@ -255,7 +265,7 @@ These are semantic explanations, not mathematical identities.
 When a user hovers, focuses or taps a neighboring node/edge:
 
 - emphasize the path from focal node to that neighbor
-- de-emphasize unrelated graph elements
+- keep all unrelated directions and words fully visible; selection must not blur or fade the rest of the map
 - show a compact semantic-delta popover/panel
 
 Example:
@@ -313,7 +323,7 @@ Example:
 Requirements:
 
 - autocomplete behaves exactly as on the home state
-- searching another word recenters WordMap directly on the selected result
+- searching another word recenters VocabNav directly on the selected result
 - search should not open a separate results page
 - the graph remains the destination
 
@@ -323,13 +333,13 @@ Requirements:
 
 The graph represents **a word sense**, not an ambiguous spelling.
 
-For polysemous words such as `bank`, expose a compact, collapsed sense control in the same sense-context row as the breadcrumb. Its closed summary shows the sense's semantic classification, part of speech, and gloss. Use the category immediately above the leaf sense category as the classification:
+For polysemous words such as `bank`, show a permanently visible meanings panel beside the Semantic Compass on desktop. Place the breadcrumb above both panels. Each meaning is a full-width selectable row with its semantic classification, part of speech, and gloss. Use the category immediately above the leaf sense category as the classification:
 
 ```text
-[ financial institution · noun  a financial institution...    ⌄ ]
+[ financial institution · noun  a financial institution... ]
 ```
 
-Expanding it shows one full-width selectable row per meaning:
+The panel shows one row per meaning:
 
 ```text
   financial institution · noun  a financial institution...
@@ -339,7 +349,7 @@ Expanding it shows one full-width selectable row per meaning:
 
 For `anger`, examples include `emotion · noun`, `arouse · verb` for “make angry”, and `experience · verb` for “become angry”. Do not prefix rows with the searched spelling or generated ordinal labels.
 
-The control is collapsed by default. The current row is clearly selected. Every row is keyboard accessible and selecting one closes the control before navigation. Do not render meanings as a wrapping row of chips.
+The current row is clearly selected and every row is keyboard accessible. On narrow screens, stack the Compass above the meanings panel. Do not render meanings as a wrapping row of chips.
 
 Changing sense:
 
@@ -382,18 +392,17 @@ For example, clicking `emotion` from the `anger` page shows words across the emo
 ## Category map behavior
 
 - Identify the selected category clearly as the map context and show its category breadcrumb.
-- Show words belonging directly to the selected category or any of its subcategories as clickable map nodes.
-- Display **at most 100 word nodes** in a category map. Apply this cap in the API as well as the renderer.
-- Each word node retains a category-matching sense ID. Do not include unrelated meanings of a spelling merely because another meaning belongs to the category.
-- Deduplicate the same sense reached through multiple category paths. Select broad/direct category members before increasingly deep descendants, then order by normalized word and stable sense ID within each category depth before applying the limit. This prevents an alphabetical cutoff from hiding major families such as fear or joy.
-- Use a deterministic SVG category layout. Category membership does not imply a semantic direction, ranking, or numeric distance; do not invent these to arrange the words.
-- Pack category words into compact, width-aware rings or bands around the category. Node spacing may vary with label width and collision avoidance; do not reserve equal-sized angular slots or large fixed gaps. Keep labels readable and clickable while using enough of the viewport to show many words at once.
-- Clicking a word node opens its specific sense in the existing Semantic Compass, restoring ordinary directional word navigation.
+- Show words belonging directly to the selected category or any of its subcategories as compact clickable HTML tiles in a responsive CSS bento-like wrap; do not use SVG for this layout.
+- Show at most **100 sense tiles per page**. A tile is only as wide and tall as needed for its word label. Hover or keyboard focus reveals its part of speech and complete available meaning in an overlay without expanding the tile or its row. On touch, first tap reveals the meaning and second tap opens the sense. Place the range count and `<`/`>` page buttons together in the category header; the icon buttons have accessible Previous page and Next page names. No other pagination controls are needed.
+- Each card retains a category-matching sense ID. Do not include unrelated meanings of a spelling merely because another meaning belongs to the category.
+- Deduplicate the same sense reached through multiple category paths. Select broad/direct category members before increasingly deep descendants, then order by normalized word and stable sense ID within each category depth before paginating.
+- Let tile width follow the word label and wrap in DOM reading order. Color tiles by the first letter using a deterministic blue-to-violet gradient; color does not encode semantic distance or ranking. Category membership does not imply a semantic direction, ranking, or numeric distance; do not invent these to arrange tiles.
+- Clicking a card opens its specific sense in the existing Semantic Compass, restoring ordinary directional word navigation.
 - Clicking another breadcrumb category changes the category map and its displayed words.
-- Update the URL to `/category/<category-id>` and preserve direct loading and browser Back/Forward between category and word maps.
-- If more than 100 matching word nodes exist, show `Showing 100 of <total> words`. The total uses the same deduplicated sense-node count as the returned nodes.
+- Update the URL to `/category/<category-id>?page=N` for page N > 1 and preserve direct loading, preview-run parameters, and browser Back/Forward between pages and word maps.
+- Show the current range, such as `Showing 101–200 of <total> words`, using the deduplicated sense count.
 - If the category has no matching words, show a clear empty state and retain search and breadcrumb navigation.
-- On mobile, retain the category map, readable/tappable nodes, and panning as needed.
+- On mobile, keep tiles readable and tappable; the first tap reveals the complete meaning, and the second follows the tile link.
 
 This is a required extension to the word-map UI. It supersedes the earlier statement that breadcrumb/category navigation was only a future possibility.
 
@@ -405,8 +414,8 @@ Do not turn the word map into a conventional dictionary article.
 
 Provide compact supporting information outside or adjacent to the graph:
 
-- a collapsed sense selector whose summary combines semantic classification, part of speech and short source gloss
-- full-width selectable meaning rows when expanded
+- a visible meanings panel beside the Compass on desktop, with semantic classification, part of speech and short source gloss in each full-width selectable row
+- the same meanings panel stacked below the Compass on narrow screens
 - source/provenance when useful
 
 Long lexical metadata should be hidden behind a detail affordance.
@@ -455,7 +464,7 @@ Do not invent client-side neighbors.
 ## Unknown word
 
 ```text
-No WordMap entry found for “xyz”.
+No VocabNav entry found for “xyz”.
 ```
 
 Return focus to search.
@@ -572,14 +581,16 @@ Exact API schema remains governed by `API_SPEC.md`; this section defines the UX 
 
 # 15. Visual character
 
-WordMap should look like a **semantic instrument / map**, not a social graph or AI demo.
+VocabNav should look like a **semantic instrument / map**, not a social graph or AI demo.
 
 Prefer:
 
 - neutral background
-- sharp typography
-- thin axis lines
-- restrained node shapes
+- navy VocabNav lockup with the `Navigate Vocabulary` tagline
+- a purple focal node
+- one soft, distinctive color per visible direction
+- thin color-matched paths and compact color-matched neighbor boxes
+- plain color-matched direction labels without icons, pills, borders, or backgrounds
 - generous empty space
 - clear hierarchy between focal word, neighbor words and direction labels
 - minimal chrome
@@ -588,13 +599,13 @@ Avoid:
 
 - force-directed bubbles floating randomly
 - dozens of crossing edges
-- rainbow category colors
+- an unrestrained rainbow palette without clear direction meaning
 - glowing AI gradients
 - chatbot styling
 - dashboard cards surrounding the graph
 - flat synonym chips
 
-The graph should feel stable enough that users can develop spatial intuition while moving through words.
+The graph should feel stable enough that users can develop spatial intuition while moving through words. Curvature is a visual layout treatment only; it must not imply a different semantic value or numerical distance.
 
 ---
 
@@ -652,4 +663,4 @@ SEMANTIC DELTA
 CLICK TO RECENTER
 ```
 
-That loop is WordMap.
+That loop is VocabNav.

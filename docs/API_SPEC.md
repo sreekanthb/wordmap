@@ -4,6 +4,12 @@ All API responses are JSON.
 
 Prefix endpoints with `/api`.
 
+Word, sense, and category endpoints accept an optional `?run=<semantic-mapping-run-id>`
+to preview stored generated data from that run. Without `run`, they read the active
+generated run. Manual and source lexical data remain available in either view.
+An unknown or non-semantic run ID returns a structured bad request. Previewing
+does not validate, activate, or modify the selected run.
+
 ## `GET /api/health`
 
 Response:
@@ -107,7 +113,7 @@ Suggested shape:
 
 Ordering in `lower` and `higher` must be documented: nearest-first is recommended for UI rendering. Every neighbor includes the complete available sense gloss so hover/focus UI can explain the exact meaning without another request.
 
-## `GET /api/category/:category_id`
+## `GET /api/category/:category_id?page=N`
 
 Required for clickable breadcrumb navigation and the category map described in `UI_SPEC.md` section 8.
 
@@ -117,16 +123,17 @@ Return:
 
 - `category`: the selected category's stable ID and name.
 - `categoryPath`: its primary breadcrumb path, with stable IDs and names.
-- `words`: up to **100** word nodes, each containing `word`, `senseId`, `partOfSpeech`, and `gloss`.
-- `total`: the count of matching distinct sense nodes before applying the cap.
+- `words`: up to **100** category-matching sense cards on the requested page, each containing `word`, `senseId`, `partOfSpeech`, and the complete available `gloss`.
+- `total`: the count of matching distinct sense nodes across all pages.
 - `limit`: `100`.
-- `truncated`: whether more matching nodes exist than were returned.
+- `page`: the current one-based page (defaults to `1`).
+- `truncated`: whether another page follows this one.
 
-Membership includes senses assigned directly to the category and to any descendant category. Traverse the hierarchy safely and deduplicate by sense ID across multiple paths/assignments. Order broad/direct category members before increasingly deep descendants, then by normalized lemma and stable sense ID within each depth before applying the fixed 100-node limit. Exclude senses that do not belong to this category subtree, even if they share a spelling with a matching sense.
+Membership includes senses assigned directly to the category and to any descendant category. Traverse the hierarchy safely and deduplicate by sense ID across multiple paths/assignments. Order broad/direct category members before increasingly deep descendants, then by normalized lemma and stable sense ID within each depth before applying the 100-card page window. Exclude senses that do not belong to this category subtree, even if they share a spelling with a matching sense.
 
-Return an existing empty category successfully with `words: []`, `total: 0`, and `truncated: false`. Return a structured 404 with code `category_not_found` for an unknown category ID.
+Return an existing empty category successfully on page 1 with `words: []`, `total: 0`, and `truncated: false`. Return a structured 404 with code `category_not_found` for an unknown category ID. Invalid, zero or out-of-range page numbers return structured 400 errors.
 
-The endpoint must work for categorized senses without generated directional enrichment. The frontend must not fetch the entire category and enforce the 100-node cap only in the browser.
+The endpoint must work for categorized senses without generated directional enrichment. The frontend must not fetch the entire category and paginate only in the browser.
 
 ## Errors
 

@@ -10,6 +10,7 @@ use tracing::error;
 pub enum AppError {
     BadRequest(String),
     Import(String),
+    Mapping(String),
     NotFound { code: &'static str, message: String },
     Database(rusqlite::Error),
     Task(tokio::task::JoinError),
@@ -18,9 +19,10 @@ pub enum AppError {
 impl std::fmt::Display for AppError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadRequest(message) | Self::Import(message) | Self::NotFound { message, .. } => {
-                formatter.write_str(message)
-            }
+            Self::BadRequest(message)
+            | Self::Import(message)
+            | Self::Mapping(message)
+            | Self::NotFound { message, .. } => formatter.write_str(message),
             Self::Database(error) => write!(formatter, "database error: {error}"),
             Self::Task(error) => write!(formatter, "database task error: {error}"),
         }
@@ -32,7 +34,9 @@ impl std::error::Error for AppError {
         match self {
             Self::Database(error) => Some(error),
             Self::Task(error) => Some(error),
-            Self::BadRequest(_) | Self::Import(_) | Self::NotFound { .. } => None,
+            Self::BadRequest(_) | Self::Import(_) | Self::Mapping(_) | Self::NotFound { .. } => {
+                None
+            }
         }
     }
 }
@@ -41,21 +45,21 @@ impl AppError {
     pub fn word_not_found(word: &str) -> Self {
         Self::NotFound {
             code: "word_not_found",
-            message: format!("No WordMap entry was found for “{word}”."),
+            message: format!("No VocabNav entry was found for “{word}”."),
         }
     }
 
     pub fn sense_not_found(sense_id: &str) -> Self {
         Self::NotFound {
             code: "sense_not_found",
-            message: format!("No WordMap sense was found for “{sense_id}”."),
+            message: format!("No VocabNav sense was found for “{sense_id}”."),
         }
     }
 
     pub fn category_not_found(category_id: &str) -> Self {
         Self::NotFound {
             code: "category_not_found",
-            message: format!("No WordMap category was found for “{category_id}”."),
+            message: format!("No VocabNav category was found for “{category_id}”."),
         }
     }
 }
@@ -92,7 +96,15 @@ impl IntoResponse for AppError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "import_error",
-                    "WordMap could not import the lexical data.".to_owned(),
+                    "VocabNav could not import the lexical data.".to_owned(),
+                )
+            }
+            Self::Mapping(message) => {
+                error!(%message, "mapping pipeline failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "mapping_error",
+                    "VocabNav could not complete the mapping operation.".to_owned(),
                 )
             }
             Self::NotFound { code, message } => (StatusCode::NOT_FOUND, code, message),
@@ -101,7 +113,7 @@ impl IntoResponse for AppError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",
-                    "WordMap could not read its data.".to_owned(),
+                    "VocabNav could not read its data.".to_owned(),
                 )
             }
             Self::Task(err) => {
@@ -109,7 +121,7 @@ impl IntoResponse for AppError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",
-                    "WordMap could not complete the request.".to_owned(),
+                    "VocabNav could not complete the request.".to_owned(),
                 )
             }
         };

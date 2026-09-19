@@ -99,18 +99,26 @@ This is guidance, not a mandate if a simpler coherent structure emerges.
 
 ## Application modes
 
-One binary can expose subcommands:
+The single binary exposes these mapping subcommands:
 
 ```text
 wordmap serve
 wordmap import-wordnet <path>
-wordmap generate-categories
-wordmap generate-directions
-wordmap generate-rankings
-wordmap validate-semantic-data
+wordmap coverage
+wordmap map start
+wordmap map profile <run-id>
+wordmap map export <run-id> <category|direction|applicability|ranking>
+wordmap map worker <run-id> <stage> --command <executable> [--batch-size <items>]
+wordmap map import <run-id> <stage>
+wordmap map review-direction <run-id> <category> <direction> <approve|reject>
+wordmap map hold <run-id> --except-partition <pilot-partition>
+wordmap map validate <run-id>
+wordmap map report <run-id>
+wordmap map activate <run-id>
+wordmap map rollback
 ```
 
-Alternatively split binaries later. Do not do so prematurely.
+All blocking database and worker operations are dispatched outside the async runtime. The worker is deliberately provider-neutral: it receives one or more positional input/output path pairs. It must write one strict output object per input and exit successfully. The importer—not the worker—is the trust boundary. Batch transport reduces repeated provider prompt overhead without merging job identity, provenance, caching or retries.
 
 ## Database access
 
@@ -213,6 +221,10 @@ WordNet tables
 A generation run should have an ID.
 
 If generated data is poor, we should be able to delete the run's enrichment and regenerate without re-importing WordNet.
+
+Generated data is now published through an active-run pointer. A staged run remains invisible until structural validation succeeds and `map activate` is called. The previous active run ID is retained for `map rollback`.
+
+`map hold` supports a small first preview without pretending the rest of the corpus was enriched: unprocessed candidates outside one completed pilot become explicit `needs_review` outcomes. A run becomes immutable after publication; broader coverage belongs in a new generation run.
 
 ## Performance
 

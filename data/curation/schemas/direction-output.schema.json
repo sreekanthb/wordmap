@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "jobId", "inputHash", "outcome", "directions", "rejectedRegistryDirections", "reason"],
+  "properties": {
+    "schemaVersion": {"type": "integer"},
+    "runId": {"type": "integer"},
+    "jobId": {"type": "string"},
+    "inputHash": {"type": "string"},
+    "outcome": {"enum": ["accepted", "not_comparable", "needs_review"]},
+    "directions": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug", "name", "kind", "lowLabel", "highLabel", "description", "inheritToChildren", "priority", "confidence"],
+        "properties": {
+          "slug": {"type": "string"},
+          "name": {"type": "string"},
+          "kind": {"enum": ["ordered", "bipolar", "typed"]},
+          "lowLabel": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "highLabel": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "description": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "inheritToChildren": {"type": "boolean"},
+          "priority": {"type": "integer"},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "rejectedRegistryDirections": {"type": "array", "items": {"type": "string"}},
+    "reason": {"type": "string"}
+  }
+}

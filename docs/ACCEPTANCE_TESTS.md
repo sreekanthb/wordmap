@@ -67,7 +67,7 @@ For the `anger` fixture:
 - graph is implemented without a frontend framework or force-directed layout library
 - SVG nodes are keyboard reachable
 
-On narrow screens, WordMap must remain graph-first; it may reduce visible directions or expose a direction selector rather than replacing the graph with a simple list.
+On narrow screens, VocabNav must remain graph-first; it may reduce visible directions or expose a direction selector rather than replacing the graph with a simple list.
 
 ## Polysemy
 
@@ -78,7 +78,7 @@ The user must be able to distinguish at least:
 - financial institution sense
 - river-edge sense
 
-The sense control is collapsed by default in the sense-context row. Its summary is prefixed with the semantic classification immediately above the leaf sense category and its part of speech, not the searched spelling or a generated `Sense 1`, `Sense 2` or `Sense 3` label. On the anger page this includes `emotion · noun`, `arouse · verb` for “make angry”, and `experience · verb` for “become angry”. Expanding it renders every meaning as a full-width selectable row rather than wrapping chips. Selecting a row closes the control, changes the selected sense and updates the URL.
+On desktop, a visible meanings panel sits beside the Compass; on narrow screens it stacks below. Each full-width row is prefixed with the semantic classification immediately above the leaf sense category and its part of speech, not the searched spelling or a generated `Sense 1`, `Sense 2` or `Sense 3` label. On the anger page this includes `emotion · noun`, `arouse · verb` for “make angry”, and `experience · verb` for “become angry”. The selected row is marked clearly; choosing another row updates the sense, breadcrumb, Compass and URL.
 
 Changing sense changes category/navigation data.
 
@@ -86,16 +86,16 @@ Do not attach one shared semantic map to the raw spelling `bank`.
 
 ## Clickable breadcrumbs and category maps
 
-1. From the `anger` word page, clicking or keyboard-activating `emotion` opens `/category/<emotion-id>` and displays a category map.
+1. From the `anger` word page, clicking or keyboard-activating `emotion` opens `/category/<emotion-id>` and displays compact, wrapped category tiles.
 2. The map includes words assigned directly to `emotion` and across descendant emotion families (for example anger, fear, joy, anxiety and love); it excludes unrelated category senses and is not limited to the focal anger family.
-3. Every displayed word node is clickable and opens its category-matching sense in the Semantic Compass.
-4. A category with fewer than 100 matching sense nodes shows all of them. A category with more than 100 returns and renders exactly 100, with an accurate truncated-count indicator.
-5. The 100-node maximum is enforced by both the category API and the renderer, including on mobile.
+3. Every displayed sense tile links to its category-matching sense in the Semantic Compass. Its complete meaning appears on hover or keyboard focus, with first-tap reveal on touch.
+4. A category with fewer than 100 matching senses shows all of them. A larger category returns at most 100 per page; the `<` and `>` buttons beside the header's range count reach every page, with accurate counts and accessible Previous page/Next page names.
+5. The 100-tile page size is enforced by the API; the HTML/CSS renderer uses no SVG for the category layout and keeps tiles compact on mobile.
 6. Multiple category paths to the same sense do not duplicate its node. The same category/data version selects the same nodes, prioritizing broad category families before deep descendants and using normalized word/stable sense ID as deterministic tie-breakers.
 7. Categorized senses without generated semantic directions can still appear in the category map.
 8. Direct category URLs and browser Back/Forward restore the correct category or word/sense view. Search remains usable throughout.
 9. An existing category with no words shows an empty state. An unknown category returns a structured `category_not_found` error.
-10. Category nodes use a compact, width-aware deterministic layout. Buttons may have variable spacing and must avoid overlap; the renderer must not waste the viewport on equal angular slots or large fixed ring gaps.
+10. Category tiles fit their word labels and wrap in DOM reading order. Their blue-to-violet shade is determined by the initial letter, not semantic rank. Hover/focus shows the complete meaning without changing row height; on touch, first tap reveals it and second tap navigates.
 11. A word page breadcrumb ends with the selected focal word as an emphasized, non-clickable current-page segment. All preceding category segments remain clickable. When the leaf category repeats the selected word, the breadcrumb displays that label only once and the single occurrence is not clickable.
 
 ## Category inheritance
@@ -125,6 +125,8 @@ After a full source import:
 - lemmas are searchable
 - glosses are retrievable
 - duplicate imports are idempotent or fail safely with a documented reset/upsert strategy
+- synset-level and sense-level relations are imported separately
+- resolved and unresolved sense-relation counts are reported
 
 ## Generated semantic data
 
@@ -132,6 +134,14 @@ After a full source import:
 - malformed generated IDs are rejected
 - a failed category batch does not abort unrelated batches
 - generated enrichment can be deleted/regenerated without deleting source WordNet records
+- profiling twice produces identical candidate manifests and accounts for every source synset
+- job outputs with stale hashes, unknown IDs, duplicate IDs, missing IDs or extra fields are quarantined
+- novel direction slugs remain pending until explicitly approved or rejected
+- applicability jobs contain at most 30 synsets and classify each exactly once
+- ranking jobs contain at most 30 synsets, preserve stable anchors and reject cyclic constraints
+- a run with unfinished jobs or unresolved candidates cannot be activated
+- activating and rolling back change only the active generated-run pointer
+- publishing a pilot holds unprocessed partitions explicitly and refuses to mutate a published run
 
 ## Coverage report
 

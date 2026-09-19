@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build a complete, restartable semantic-enrichment pipeline for the imported Open English WordNet corpus. The process must be executable in small, independently verifiable tasks by a general coding model such as GPT-5.5.
+Build a complete, restartable semantic-enrichment pipeline for the imported Open English WordNet corpus. The process must be executable in small, independently verifiable tasks using the Codex runtime model selected for the execution environment.
 
 The result is not a generated description for every spelling. It is a versioned set of category bridges, applicable semantic directions, and relative rankings for WordNet **senses**, with an explicit terminal outcome for every candidate mapping unit.
 
@@ -14,7 +14,7 @@ word -> sense -> category -> inherited directions -> relative position -> neighb
 
 ## Starting point
 
-The live database currently contains:
+The local corpus database at the start of mapping run 2 contains:
 
 | Item | Count |
 | --- | ---: |
@@ -23,6 +23,7 @@ The live database currently contains:
 | OEWN source senses | 185,129 |
 | Synsets / source categories | 107,519 |
 | Source relations | 234,810 |
+| Source sense relations | 119,923 unique assertions |
 | Categorized senses | 185,154 |
 | Senses with directions | 25 |
 | Senses with navigable neighbors | 25 |
@@ -30,7 +31,54 @@ The live database currently contains:
 
 Lexical import and source-category coverage are complete. Semantic-direction coverage is still limited to the fixture data.
 
-One source-data gap must be fixed before enrichment begins: the OEWN file contains sense-level relations that the current importer does not retain. These include approximately 73,540 derivations, 7,988 antonyms, 7,372 pertainyms, and other useful links. They are especially important for adjectives and adverbs, which do not have the noun-like hypernym hierarchy needed to form useful comparison groups.
+Sense-level OEWN relations are now retained and imported idempotently. These include derivations, antonyms, pertainyms and other useful links. They are especially important for adjectives and adverbs, which do not have the noun-like hypernym hierarchy needed to form useful comparison groups.
+
+## Implementation status — 2026-09-16
+
+Later on 2026-09-16, run 6 was forked from the unfinished run 5 so that the
+502 successful Codex-runtime jobs and 26 review outcomes could be reused
+without regeneration. Run 6 has a mixed-model manifest and per-job provenance:
+inherited jobs name their Codex-runtime origin and new jobs name Gemini 3.8
+Flash and provider. After an initial 27-job `verb.body` asynchronous batch
+wave, new jobs switched to normal synchronous Gemini calls. Run 5's semantic
+state is preserved for audit. See `MAPPING_RUNBOOK.md` for direct-call and
+earlier-batch collection commands.
+
+Phases 0–2 and the reusable mechanics for phases 3–6, 8 and 9 are implemented. The Rust pipeline now records immutable run metadata, profiles every source synset, exports bounded strict-JSON jobs, imports and quarantines outputs independently, merges ordinal rankings, validates a staged run, atomically activates it and rolls back by moving an active-run pointer.
+
+Local run 2 is the first corpus run:
+
+| Item | Result |
+| --- | ---: |
+| Source synsets accounted for | 107,519 / 107,519 |
+| Candidate scopes | 4,604 |
+| Synsets in candidate scopes | 80,554 |
+| Deterministically insufficient synsets | 26,965 |
+| First pilot | 30 `noun.feeling` categories processed |
+| Pilot outcomes | 29 enriched, 1 not comparable |
+| Pilot rankings | 43 rankings / 411 sense memberships |
+
+Run 2 is validated and active as the first visible pilot. Its 165 bounded jobs completed without quarantine. The untouched corpus is explicitly held as `needs_review` rather than receiving invented mappings; broader processing must use a new generation run. No model API is called by the application itself. A human/Codex process may fill output directories, or `map worker` can invoke a configured executable. See `MAPPING_RUNBOOK.md`.
+
+Run 3 is the legacy GPT-5.5 staged expansion run. Its pilot matrix covers seating furniture, epistemic-likelihood adverbs, both major senses of `bank`, a running-motion verb family, an adjective antonym cluster, and a derivational intentionality-adverb cluster. The first complete lexname batch, `adv.all`, has also been processed end to end: all 41 candidate components reached a terminal outcome, with 26 enriched and 15 marked not comparable. The adverb partition contributes 26 rankings over 124 source synsets and 280 sense IDs. Preserve it for audit, but do not continue it under a different runtime selection.
+
+The next complete batch, `noun.motive`, processed 5 hierarchy candidates covering 40 synsets. Three categories were enriched with motivational polarity, compulsiveness, or approach orientation; two mixed or non-orderable candidates were marked not comparable. Nineteen synsets participate in its rankings, expanding to 32 sense IDs.
+
+After that batch, run 3 contains 34 accepted categories, 36 directions, 36 rankings, 338 enriched synsets and 560 sense-level ranking memberships. It remains inactive while the larger lexname partitions are processed.
+
+Run 4 is an unused, model-pinned preparation run retained for audit; it has no semantic model output. Run 5 is the profiled continuation run using the `codex-runtime-selected` policy and prompt version `wordmap-batched-v2`: all 107,519 source synsets are accounted for across 4,604 candidate scopes, and no semantic model jobs have run. Run 5 is the only target for further corpus generation; run 3 remains an immutable GPT-5.5 audit artifact.
+
+## What receives a semantic map
+
+Generation does not create a separate copied map for every spelling. A source synset is the initial semantic unit, while the user-visible unit remains a sense:
+
+1. Representative synsets are used only to decide whether a candidate is coherent and which directions apply to it.
+2. Applicability examines every synset in the accepted candidate, not just the representatives.
+3. Ranking places only the synsets that are meaningfully comparable on that direction.
+4. Import expands each ranked synset to every one of its member sense IDs, preserving equal rank for synonyms.
+5. The word page assembles the map for the selected sense from its category path, inherited directions and ranking neighbors.
+
+Consequently, polysemous spellings such as `bank` receive distinct maps per sense, while synonymous senses in one synset share a semantic position. A sense excluded from one direction may still participate in another. `not_comparable`, `insufficient_members` and `needs_review` are valid explicit outcomes; the pipeline must not force every lexical sense onto an invented scale.
 
 ## Core strategy
 
@@ -64,10 +112,39 @@ The model must never scan or write the SQLite database directly. It receives a s
 3. Inherit directions down the category graph.
 4. Rank only senses for which a direction is applicable. An emotion can have intensity; an institution does not automatically have every direction inherited from `physical object`.
 5. Reuse WordNet hierarchy and relations for candidate generation. Do not ask the model to rediscover WordNet.
-6. Keep batches small: at most 24 representative synsets for category and direction decisions, and at most 30 synsets in one ranking job.
-7. Cache every job by input hash, source version, algorithm version, prompt version, and model ID.
+6. Keep semantic scopes bounded: at most 24 representative synsets for category and direction decisions and at most 80 synsets in one whole-scope ranking job.
+7. Cache every job by input hash, source version, algorithm version, prompt version, and Codex runtime-session identity. This prevents reuse across separately selected runtime sessions when no model ID is pinned.
 8. A failed job is quarantined and retried independently. It never aborts the corpus run.
 9. Every candidate unit ends as `enriched`, `not_comparable`, `insufficient_members`, or `needs_review`. Nothing silently disappears.
+
+## Remaining-corpus optimized execution
+
+Run 3 reached 103 terminal candidate scopes out of 4,604 before the remaining-corpus optimization began. The remaining 4,501 scopes cover 79,085 unresolved source synsets across 37 incomplete lexname partitions. Continuing the original four-call pipeline would require an estimated 18,000–21,000 additional semantic model requests because the same definitions are repeated during category, direction, applicability and ranking decisions.
+
+The target execution path is one stateless **semantic-map job** per candidate scope. A semantic-map output contains:
+
+1. the category decision;
+2. zero, one or two useful directions;
+3. applicability accounting for every supplied synset on each direction; and
+4. tied relative-order groups for applicable synsets.
+
+Novel directions remain provisional. They are independently reviewed against the complete direction registry before their stored applicability and ranking plan may be published. Fusing model inference does not weaken the trust boundary: every scope retains its own input hash, output, provenance, confidence, referential validation and retry status.
+
+Small scopes are packed four to eight at a time into one fresh model request. Each item is still judged independently and written to its own output file. A malformed or missing item is retried from its individual job record; no conversation context is carried between batches.
+
+The rollout is deliberately incremental:
+
+- **Batch transport:** execute several existing same-stage jobs in one stateless request while preserving per-job files and hashes.
+- **Registry retrieval:** provide the nine core directions plus the most lexically relevant registered directions, capped at 24. The independent direction critic receives the complete registry so retrieval cannot conceal a duplicate proposal.
+- **Direction budget:** accept at most two strong directions for a category, preferring one defensible axis over several weak axes.
+- **Fused semantic-map contract:** replace repeated stage payloads for untouched scopes with one category/direction/applicability/ranking output.
+- **Deterministic fast paths:** resolve insufficient-member scopes, explicit numeric orderings, structurally incoherent scopes and exact direction reuse without a semantic call when the evidence is conclusive.
+- **Content-addressed cache:** reuse equivalent semantic decisions across runs using a hash that excludes run-local envelope fields but includes source, algorithm, prompt and model versions.
+- **Model selection:** use the Codex runtime model selected for the execution environment for bulk semantic jobs, novel-direction review, ambiguity handling and sampled quality audits. Workers must not pass `--model` or `--ignore-user-config`; the run manifest records the `codex-runtime-selected` policy rather than an asserted model ID.
+
+Expected remaining workload after fusion is about 4,500 semantic-map items. Packing four to eight items per request reduces that to roughly 560–1,125 bulk model invocations plus batched direction reviews. The target is 50–70% fewer semantic tokens and four-to-eight-times lower wall-clock generation time without changing runtime application behavior.
+
+Concurrency counts model processes, not individual items. Start with four processes and four items per process (up to 16 in-flight items), then raise process concurrency only after observing provider rate limits and malformed-batch frequency.
 
 ## Mapping units
 
@@ -148,6 +225,8 @@ Use SQLite for job state and an ignored filesystem directory for model handoff f
   category/output/
   direction/input/
   direction/output/
+  applicability/input/
+  applicability/output/
   ranking/input/
   ranking/output/
   reports/
@@ -204,7 +283,7 @@ Allowed decisions are `keep`, `merge`, `split`, `not_comparable`, and `needs_rev
 }
 ```
 
-The model chooses from the canonical direction registry first. A new direction proposal is quarantined for review until its slug and meaning are deduplicated.
+The model chooses from the canonical direction registry first. A new direction proposal is stored only in `mapping_direction_proposals` with `pending` status. It cannot create applicability or ranking jobs, and cannot appear in normal reads, until explicitly approved with `map review-direction`.
 
 ### Ranking output
 

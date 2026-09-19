@@ -1,8 +1,8 @@
-# Product Specification — WordMap
+# Product Specification — VocabNav
 
 ## Product statement
 
-WordMap is an interactive map of vocabulary. It lets a person enter a word, choose the intended sense, understand where that sense sits in a semantic category, and explore nearby words by moving along explicit semantic directions.
+VocabNav is an interactive map of vocabulary. It lets a person enter a word, choose the intended sense, understand where that sense sits in a semantic category, and explore nearby words by moving along explicit semantic directions.
 
 The primary interaction is exploration, not question answering.
 
@@ -20,7 +20,7 @@ Thesauri are optimized for:
 known word → flat synonym/antonym lists
 ```
 
-WordMap is optimized for:
+VocabNav is optimized for:
 
 ```text
 known word
@@ -148,14 +148,12 @@ Selecting a result navigates to `/word/<encoded-word>`.
 
 ### 2. Sense selection
 
-If a word has one obvious sense, display it directly.
-
-If multiple senses exist, display a compact sense selector in the sense-context row near the top of the word page. It is collapsed by default and summarizes the selected meaning with its semantic classification, part of speech, and gloss. The classification is the category immediately above the leaf sense category. Expanding it shows each meaning as a full-width selectable row.
+Display a visible meanings panel beside the Semantic Compass on desktop, stacked below it on narrow screens. Each sense appears as a full-width selectable row with its classification, part of speech, and gloss; highlight the selected row. The classification is the category immediately above the leaf sense category.
 
 Example for `bank`:
 
 ```text
-[ financial institution · noun — a financial institution... ⌄ ]
+[ financial institution · noun — a financial institution... ]
 ```
 
 The selected sense controls the map.
@@ -186,7 +184,7 @@ The user should feel that they are walking through language.
 
 Clicking a category in the breadcrumb opens a map of the words under that category. For example, clicking `emotion` shows words in `emotion` and its descendant categories.
 
-The category map displays at most **100 word nodes**, selected deterministically. Nodes retain their category-matching sense IDs, and duplicate paths to the same sense do not produce duplicate nodes. Clicking a word returns to its sense-centered Semantic Compass. Search remains available, and Back/Forward supports movement between word and category maps.
+The category page displays a compact CSS bento-like wrap of up to **100 sense tiles per page**, ordered deterministically. Tiles fit their word labels; hover or keyboard focus reveals part of speech and the full meaning without stretching the layout. On touch, the first tap reveals the meaning and the second opens the category-matching sense. Senses are never duplicated through multiple paths. Previous and Next page through the entire category. Search remains available, and Back/Forward supports movement between word and category pages.
 
 Category membership is sufficient to display a word here; semantic-direction enrichment is not a prerequisite for category browsing. See `UI_SPEC.md` section 8 for the interaction requirements.
 
@@ -206,7 +204,7 @@ Generated semantic enrichment may contain errors. The system must allow regenera
 
 ## Non-goals
 
-WordMap is not primarily:
+VocabNav is not primarily:
 
 - a chatbot
 - a reverse dictionary

@@ -19,8 +19,10 @@ pub struct ImportStats {
     pub senses: i64,
     pub synsets: i64,
     pub relations: i64,
+    pub sense_relations: i64,
     pub categories: i64,
     pub unresolved_relations: i64,
+    pub unresolved_sense_relations: i64,
 }
 
 #[derive(Default)]
@@ -62,11 +64,24 @@ pub fn import_wordnet(connection: &mut Connection, input_path: &Path) -> ImportR
              ON import_relations(to_source_id);
          CREATE INDEX IF NOT EXISTS temp.idx_import_relations_type
              ON import_relations(relation_type);
-         DELETE FROM import_relations;",
+         DELETE FROM import_relations;
+         CREATE TEMP TABLE IF NOT EXISTS import_sense_relations (
+             from_source_id TEXT NOT NULL,
+             to_source_id TEXT NOT NULL,
+             relation_type TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS temp.idx_import_sense_relations_from
+             ON import_sense_relations(from_source_id);
+         CREATE INDEX IF NOT EXISTS temp.idx_import_sense_relations_to
+             ON import_sense_relations(to_source_id);
+         CREATE INDEX IF NOT EXISTS temp.idx_import_sense_relations_type
+             ON import_sense_relations(relation_type);
+         DELETE FROM import_sense_relations;",
     )?;
 
     let mut source = "oewn:unknown".to_owned();
     let mut current_entry: Option<LexicalEntryDraft> = None;
+    let mut current_sense_id: Option<String> = None;
     let mut current_synset: Option<SynsetDraft> = None;
     let mut reading_definition = false;
     let mut buffer = Vec::new();
@@ -81,7 +96,12 @@ pub fn import_wordnet(connection: &mut Connection, input_path: &Path) -> ImportR
                 }
                 b"LexicalEntry" => current_entry = Some(LexicalEntryDraft::default()),
                 b"Lemma" => apply_lemma(&reader, &tag, current_entry.as_mut())?,
-                b"Sense" => apply_sense(&reader, &tag, current_entry.as_mut())?,
+                b"Sense" => {
+                    current_sense_id = Some(apply_sense(&reader, &tag, current_entry.as_mut())?)
+                }
+                b"SenseRelation" => {
+                    stage_sense_relation(&transaction, &reader, &tag, current_sense_id.as_deref())?
+                }
                 b"Synset" => {
                     current_synset = Some(SynsetDraft {
                         id: required_attribute(&reader, &tag, b"id")?,
@@ -99,7 +119,12 @@ pub fn import_wordnet(connection: &mut Connection, input_path: &Path) -> ImportR
             },
             Event::Empty(tag) => match tag.local_name().as_ref() {
                 b"Lemma" => apply_lemma(&reader, &tag, current_entry.as_mut())?,
-                b"Sense" => apply_sense(&reader, &tag, current_entry.as_mut())?,
+                b"Sense" => {
+                    apply_sense(&reader, &tag, current_entry.as_mut())?;
+                }
+                b"SenseRelation" => {
+                    stage_sense_relation(&transaction, &reader, &tag, current_sense_id.as_deref())?
+                }
                 b"SynsetRelation" => {
                     stage_relation(&transaction, &reader, &tag, current_synset.as_ref())?
                 }
@@ -126,6 +151,7 @@ pub fn import_wordnet(connection: &mut Connection, input_path: &Path) -> ImportR
             }
             Event::End(tag) => match tag.local_name().as_ref() {
                 b"Definition" => reading_definition = false,
+                b"Sense" => current_sense_id = None,
                 b"LexicalEntry" => {
                     let entry = current_entry
                         .take()
@@ -212,12 +238,32 @@ fn apply_sense<R: BufRead>(
     reader: &Reader<R>,
     tag: &quick_xml::events::BytesStart<'_>,
     entry: Option<&mut LexicalEntryDraft>,
-) -> ImportResult<()> {
+) -> ImportResult<String> {
     let entry = entry.ok_or("Sense found outside LexicalEntry")?;
+    let id = required_attribute(reader, tag, b"id")?;
     entry.senses.push(SenseDraft {
-        id: required_attribute(reader, tag, b"id")?,
+        id: id.clone(),
         synset_id: required_attribute(reader, tag, b"synset")?,
     });
+    Ok(id)
+}
+
+fn stage_sense_relation<R: BufRead>(
+    transaction: &Transaction<'_>,
+    reader: &Reader<R>,
+    tag: &quick_xml::events::BytesStart<'_>,
+    from_sense_id: Option<&str>,
+) -> ImportResult<()> {
+    let from_sense_id = from_sense_id.ok_or("SenseRelation found outside Sense")?;
+    transaction.execute(
+        "INSERT INTO import_sense_relations(from_source_id, to_source_id, relation_type)
+         VALUES (?1, ?2, ?3)",
+        params![
+            from_sense_id,
+            required_attribute(reader, tag, b"target")?,
+            required_attribute(reader, tag, b"relType")?,
+        ],
+    )?;
     Ok(())
 }
 
@@ -348,6 +394,15 @@ fn finalize_import(transaction: &Transaction<'_>, source: &str) -> ImportResult<
         [source],
     )?;
     transaction.execute(
+        "INSERT OR IGNORE INTO source_sense_relations
+             (from_sense_id, to_sense_id, relation_type, source)
+         SELECT source_sense.id, target_sense.id, staged.relation_type, ?1
+         FROM import_sense_relations staged
+         JOIN senses source_sense ON source_sense.source_sense_id = staged.from_source_id
+         JOIN senses target_sense ON target_sense.source_sense_id = staged.to_source_id",
+        [source],
+    )?;
+    transaction.execute(
         "INSERT OR IGNORE INTO category_edges
              (parent_category_id, child_category_id, relation_type, is_primary)
          SELECT parent_category.id, child_category.id, 'source-hypernym', 0
@@ -455,6 +510,11 @@ fn import_stats(transaction: &Transaction<'_>, source: &str) -> ImportResult<Imp
         [source],
         |row| row.get(0),
     )?;
+    let sense_relations = transaction.query_row(
+        "SELECT COUNT(*) FROM source_sense_relations WHERE source = ?1",
+        [source],
+        |row| row.get(0),
+    )?;
     let categories = transaction.query_row(
         "SELECT COUNT(DISTINCT sc.category_id)
          FROM sense_categories sc
@@ -472,14 +532,25 @@ fn import_stats(transaction: &Transaction<'_>, source: &str) -> ImportResult<Imp
         [],
         |row| row.get(0),
     )?;
+    let unresolved_sense_relations = transaction.query_row(
+        "SELECT COUNT(*)
+         FROM import_sense_relations staged
+         LEFT JOIN senses source_sense ON source_sense.source_sense_id = staged.from_source_id
+         LEFT JOIN senses target_sense ON target_sense.source_sense_id = staged.to_source_id
+         WHERE source_sense.id IS NULL OR target_sense.id IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(ImportStats {
         source: source.to_owned(),
         words,
         senses,
         synsets,
         relations,
+        sense_relations,
         categories,
         unresolved_relations,
+        unresolved_sense_relations,
     })
 }
 

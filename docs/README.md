@@ -1,8 +1,8 @@
-# WordMap — Codex Handoff
+# VocabNav — Codex Handoff
 
-WordMap is a navigable semantic map of English vocabulary.
+VocabNav is a navigable semantic map of English vocabulary.
 
-A user starts from a word, not from a natural-language query. WordMap resolves the word into one or more senses, places the selected sense inside a semantic category hierarchy, exposes the semantic directions that apply to that category, and lets the user move through nearby words by following those directions.
+A user starts from a word, not from a natural-language query. VocabNav resolves the word into one or more senses, places the selected sense inside a semantic category hierarchy, exposes the semantic directions that apply to that category, and lets the user move through nearby words by following those directions.
 
 The product is intentionally different from a dictionary, thesaurus, reverse dictionary, or generic embedding search.
 
@@ -64,7 +64,7 @@ Run from the repository root:
 cargo run -- serve
 ```
 
-Open [WordMap](http://127.0.0.1:3000). The existing sample vocabulary is ready for UI review:
+Open [VocabNav](http://127.0.0.1:3000). The existing sample vocabulary is ready for UI review:
 
 - [anger](http://127.0.0.1:3000/word/anger): intensity, persistence, and injustice orientation.
 - [chair](http://127.0.0.1:3000/word/chair): comfort, capacity, and portability.
@@ -73,7 +73,12 @@ Open [WordMap](http://127.0.0.1:3000). The existing sample vocabulary is ready f
 
 Hover or focus a neighboring word to inspect its direction and complete sense meaning; click or press Enter/Space to recenter. On touch screens, tap once to inspect and again to explore. Drag or scroll the map when it extends beyond the viewport, and use **Center map** to return to the focal sense. Browser Back/Forward restores earlier words and senses.
 
-Semantic explanations appear when supplied by the API. Current sample data provides direction labels without authored delta explanations. The Open English WordNet 2025 lexical source is imported for broad search, sense, and category coverage; generated semantic-direction enrichment remains limited to the sample maps.
+Semantic explanations appear when supplied by the API. Current sample data provides direction labels without authored delta explanations. The Open English WordNet 2025 lexical source is imported for broad search, sense, and category coverage. The first generated `noun.feeling` pilot is active with 29 enriched categories and 43 rankings; remaining corpus partitions are held out for later reviewed runs.
+
+The completed portions of staged run 3 can be inspected without replacing the
+active map: open [eat in run 3](http://127.0.0.1:3000/word/eat?run=3) or append
+`run=3` to another word URL. Preview navigation keeps the selected run and
+starts at a mapped sense when one exists. Ordinary URLs still show run 2.
 
 ## Primary UX
 
@@ -82,7 +87,7 @@ Semantic explanations appear when supplied by the API. Current sample data provi
 The application opens to a minimal search-first page.
 
 ```text
-             WORDMAP
+             VOCABNAV
 
       [ Search for a word... ]
 ```
@@ -91,10 +96,10 @@ Nothing should compete with the search box.
 
 ### Word page / Semantic Compass
 
-After a successful search, the search box becomes the persistent top control and the main viewport becomes a graph centered on the selected sense.
+After a successful search, the search box becomes the persistent top control. The selected sense's Semantic Compass occupies the left side of the word page, with a visible selectable meanings panel on the right; on narrow screens the meanings panel stacks below it.
 
 ```text
-[ Search WordMap...                                      ]
+[ Search VocabNav...                                      ]
 
 Feeling › Emotion › Negative emotion › Anger
 
@@ -112,7 +117,7 @@ Feeling › Emotion › Negative emotion › Anger
 
 Named semantic directions are explicit. Ordered neighboring senses are placed along those directions. Hover/focus can explain the semantic delta; clicking a neighbor recenters the graph on that word/sense. The word page is the exploration surface. See `UI_SPEC.md` for the complete graph interaction model.
 
-Category breadcrumbs are clickable: clicking [emotion](http://127.0.0.1:3000/category/emotion), for example, opens a map containing up to 100 sense-specific word nodes from that category and its subcategories. The emotion map spans broad families such as anger, fear, joy, love, sadness, happiness, surprise, shame, disgust and desire. Clicking a word returns to its specific sense map. Broad category families are placed first, with normalized-word ordering inside each hierarchy depth; hover or keyboard focus reveals the matching gloss. Large maps support dragging, scrolling, and keyboard navigation, with **Center map** returning to the category. Counts indicate when the 100-node limit truncates results. See `UI_SPEC.md` section 8.
+Category breadcrumbs are clickable: clicking [emotion](http://127.0.0.1:3000/category/emotion), for example, opens compact word-sized tiles from that category and its descendants. Hover or focus a tile to see its full meaning; on touch, tap once to reveal it and again to open its sense map. The category presents up to 100 tiles per page, with `<` and `>` buttons beside the range count for navigation. Broad category families remain first in deterministic order. See `UI_SPEC.md` section 8.
 
 ## Handoff files
 
@@ -122,7 +127,8 @@ Category breadcrumbs are clickable: clicking [emotion](http://127.0.0.1:3000/cat
 - `ARCHITECTURE.md` — Rust + vanilla JS technical architecture
 - `DATA_MODEL.md` — database entities and schema guidance
 - `DATA_PIPELINE.md` — WordNet ingestion and generated semantic enrichment
-- `WORDNET_MAPPING_PLAN.md` — resumable full-corpus execution plan and bounded GPT-5.5 task sequence
+- `WORDNET_MAPPING_PLAN.md` — resumable full-corpus execution plan and runtime-selected Codex task sequence
+- `MAPPING_RUNBOOK.md` — exact CLI sequence and JSON handoff/worker contract
 - `API_SPEC.md` — backend API
 - `UI_SPEC.md` — home/search/word-page behavior
 - `ACCEPTANCE_TESTS.md` — functional acceptance criteria

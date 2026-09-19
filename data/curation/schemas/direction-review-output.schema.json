@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "reviewId", "categorySlug", "directionSlug", "decision", "reason"],
+  "properties": {
+    "schemaVersion": {"type": "integer"},
+    "runId": {"type": "integer"},
+    "reviewId": {"type": "string"},
+    "categorySlug": {"type": "string"},
+    "directionSlug": {"type": "string"},
+    "decision": {"enum": ["approve", "reject"]},
+    "reason": {"type": "string"}
+  }
+}

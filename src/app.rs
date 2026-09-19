@@ -124,6 +124,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unknown_mapping_preview_run_returns_bad_request() {
+        let response = test_app()
+            .await
+            .oneshot(
+                Request::builder()
+                    .uri("/api/sense/fixture%3Aanger%3Aemotion?run=999")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("Semantic mapping run 999 does not exist"));
+    }
+
+    #[tokio::test]
     async fn sense_endpoint_includes_complete_neighbor_meanings() {
         let response = test_app()
             .await
@@ -166,7 +184,24 @@ mod tests {
         assert_eq!(category.category.id, "emotion");
         assert_eq!(category.total, 9);
         assert_eq!(category.limit, 100);
+        assert_eq!(category.page, 1);
         assert_eq!(category.words.len(), 9);
+
+        for uri in [
+            "/api/category/emotion?page=0",
+            "/api/category/emotion?page=2",
+            "/api/category/emotion?page=abc",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "route {uri}");
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"]["code"], "bad_request");
+        }
 
         let response = app
             .oneshot(

@@ -1,4 +1,5 @@
 mod category;
+pub mod mapping;
 
 use crate::{
     domain::{
@@ -14,6 +15,8 @@ use serde::Serialize;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 const SCHEMA: &str = include_str!("../../migrations/001_initial.sql");
+const MAPPING_SCHEMA: &str = include_str!("../../migrations/002_mapping_pipeline.sql");
+const JOB_PROVENANCE_SCHEMA: &str = include_str!("../../migrations/003_mapping_job_provenance.sql");
 const FIXTURES: &str = include_str!("../../fixtures/001_demo.sql");
 
 #[derive(Clone, Debug)]
@@ -42,11 +45,17 @@ struct RankedMember {
 pub struct CoverageReport {
     pub words: i64,
     pub senses: i64,
+    pub source_synsets: i64,
+    pub source_synset_relations: i64,
+    pub source_sense_relations: i64,
     pub categorized_senses: i64,
     pub senses_with_directions: i64,
     pub senses_with_navigable_neighbors: i64,
     pub categories: i64,
     pub directions: i64,
+    pub mapping_runs: i64,
+    pub mapping_jobs: i64,
+    pub active_mapping_run: Option<i64>,
     pub validation_errors: i64,
 }
 
@@ -60,6 +69,8 @@ impl Database {
     pub async fn initialize(&self) -> Result<(), AppError> {
         self.with_connection(|connection| {
             connection.execute_batch(SCHEMA)?;
+            connection.execute_batch(MAPPING_SCHEMA)?;
+            connection.execute_batch(JOB_PROVENANCE_SCHEMA)?;
             connection.execute_batch(FIXTURES)?;
             Ok(())
         })
@@ -119,17 +130,39 @@ impl Database {
     }
 
     pub async fn word(&self, requested_word: String) -> Result<WordResponse, AppError> {
+        self.word_for_run(requested_word, None).await
+    }
+
+    pub async fn word_for_run(
+        &self,
+        requested_word: String,
+        preview_run_id: Option<i64>,
+    ) -> Result<WordResponse, AppError> {
+        self.check_preview_run(preview_run_id).await?;
         let normalized = normalize_search(&requested_word);
         let word = self
-            .with_connection(move |connection| load_word(connection, &normalized))
+            .with_connection(move |connection| {
+                load_word_for_run(connection, &normalized, preview_run_id)
+            })
             .await?;
         word.ok_or_else(|| AppError::word_not_found(&requested_word))
     }
 
     pub async fn sense(&self, requested_sense_id: String) -> Result<SenseResponse, AppError> {
+        self.sense_for_run(requested_sense_id, None).await
+    }
+
+    pub async fn sense_for_run(
+        &self,
+        requested_sense_id: String,
+        preview_run_id: Option<i64>,
+    ) -> Result<SenseResponse, AppError> {
+        self.check_preview_run(preview_run_id).await?;
         let lookup_id = requested_sense_id.clone();
         let sense = self
-            .with_connection(move |connection| load_sense(connection, &lookup_id))
+            .with_connection(move |connection| {
+                load_sense_for_run(connection, &lookup_id, preview_run_id)
+            })
             .await?;
         sense.ok_or_else(|| AppError::sense_not_found(&requested_sense_id))
     }
@@ -138,11 +171,77 @@ impl Database {
         &self,
         requested_category_id: String,
     ) -> Result<CategoryResponse, AppError> {
+        self.category_for_run(requested_category_id, None).await
+    }
+
+    pub async fn category_for_run(
+        &self,
+        requested_category_id: String,
+        preview_run_id: Option<i64>,
+    ) -> Result<CategoryResponse, AppError> {
+        self.category_for_run_page(requested_category_id, preview_run_id, 1)
+            .await
+    }
+
+    pub async fn category_for_run_page(
+        &self,
+        requested_category_id: String,
+        preview_run_id: Option<i64>,
+        page: usize,
+    ) -> Result<CategoryResponse, AppError> {
+        if page == 0
+            || page
+                .checked_sub(1)
+                .and_then(|index| index.checked_mul(100))
+                .and_then(|offset| i64::try_from(offset).ok())
+                .is_none()
+        {
+            return Err(AppError::BadRequest(
+                "Category page is out of range.".to_owned(),
+            ));
+        }
+        self.check_preview_run(preview_run_id).await?;
         let lookup_id = requested_category_id.clone();
         let category = self
-            .with_connection(move |connection| category::load_category(connection, &lookup_id))
+            .with_connection(move |connection| {
+                category::load_category_page_for_run(connection, &lookup_id, preview_run_id, page)
+            })
             .await?;
-        category.ok_or_else(|| AppError::category_not_found(&requested_category_id))
+        let category =
+            category.ok_or_else(|| AppError::category_not_found(&requested_category_id))?;
+        if page > 1 && (page - 1) * category.limit >= category.total {
+            return Err(AppError::BadRequest(
+                "Category page is out of range.".to_owned(),
+            ));
+        }
+        Ok(category)
+    }
+
+    async fn check_preview_run(&self, preview_run_id: Option<i64>) -> Result<(), AppError> {
+        let Some(run_id) = preview_run_id else {
+            return Ok(());
+        };
+        if run_id < 1 {
+            return Err(AppError::BadRequest(
+                "Preview run must be a positive ID.".to_owned(),
+            ));
+        }
+        let exists = self
+            .with_connection(move |connection| {
+                connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM generation_runs
+                     WHERE id = ?1 AND kind = 'semantic-mapping')",
+                    [run_id],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .await?;
+        if !exists {
+            return Err(AppError::BadRequest(format!(
+                "Semantic mapping run {run_id} does not exist."
+            )));
+        }
+        Ok(())
     }
 
     async fn with_connection<T, F>(&self, operation: F) -> Result<T, AppError>
@@ -180,7 +279,12 @@ fn escape_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn load_word(connection: &Connection, normalized: &str) -> rusqlite::Result<Option<WordResponse>> {
+fn load_word_for_run(
+    connection: &Connection,
+    normalized: &str,
+    preview_run_id: Option<i64>,
+) -> rusqlite::Result<Option<WordResponse>> {
+    let generated_run_id = selected_generated_run(connection, preview_run_id)?;
     let word = connection
         .query_row(
             "SELECT id, lemma FROM words WHERE normalized_lemma = ?1 LIMIT 1",
@@ -193,31 +297,39 @@ fn load_word(connection: &Connection, normalized: &str) -> rusqlite::Result<Opti
     };
 
     let mut statement = connection.prepare(
-        "SELECT s.source_sense_id, s.part_of_speech, s.short_gloss,
+        "SELECT s.id, s.source_sense_id, s.part_of_speech, s.short_gloss,
                 (SELECT sc.category_id FROM sense_categories sc
                  WHERE sc.sense_id = s.id
                  ORDER BY sc.is_primary DESC, sc.category_id
                  LIMIT 1)
          FROM senses s
          WHERE s.word_id = ?1
-         ORDER BY s.sort_order, s.id",
+         ORDER BY CASE WHEN ?2 IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM generated_ranking_members member
+                      WHERE member.generation_run_id = ?2 AND member.sense_id = s.id
+                  ) THEN 0 ELSE 1 END,
+                  s.sort_order, s.id",
     )?;
-    let rows = statement.query_map([word_id], |row| {
+    let rows = statement.query_map(params![word_id, preview_run_id], |row| {
         Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<i64>>(4)?,
         ))
     })?;
 
     let mut senses = Vec::new();
     for row in rows {
-        let (id, part_of_speech, gloss, category_id) = row?;
-        let category_path = match category_id {
-            Some(id) => category_path_names(category_path(connection, id)?),
-            None => Vec::new(),
-        };
+        let (internal_sense_id, id, part_of_speech, gloss, category_id) = row?;
+        let category_path =
+            generated_category_path_for_sense(connection, internal_sense_id, generated_run_id)?
+                .map(|path| path.into_iter().map(|item| item.name).collect())
+                .unwrap_or(match category_id {
+                    Some(id) => category_path_names(category_path(connection, id)?),
+                    None => Vec::new(),
+                });
         senses.push(SenseSummary {
             id,
             part_of_speech,
@@ -236,10 +348,20 @@ fn load_word(connection: &Connection, normalized: &str) -> rusqlite::Result<Opti
     }))
 }
 
+#[cfg(test)]
 fn load_sense(
     connection: &Connection,
     requested_sense_id: &str,
 ) -> rusqlite::Result<Option<SenseResponse>> {
+    load_sense_for_run(connection, requested_sense_id, None)
+}
+
+fn load_sense_for_run(
+    connection: &Connection,
+    requested_sense_id: &str,
+    preview_run_id: Option<i64>,
+) -> rusqlite::Result<Option<SenseResponse>> {
+    let generated_run_id = selected_generated_run(connection, preview_run_id)?;
     let base = connection
         .query_row(
             "SELECT s.id, s.source_sense_id, w.lemma, s.part_of_speech,
@@ -315,7 +437,21 @@ fn load_sense(
         });
     }
 
-    let relations = semantic_relations(connection, internal_sense_id)?;
+    for generated in
+        generated_direction_navigation(connection, internal_sense_id, &focus, generated_run_id)?
+    {
+        if !directions
+            .iter()
+            .any(|direction| direction.id == generated.id)
+        {
+            directions.push(generated);
+        }
+    }
+
+    let relations = semantic_relations(connection, internal_sense_id, generated_run_id)?;
+    let display_path =
+        generated_category_path_for_sense(connection, internal_sense_id, generated_run_id)?
+            .unwrap_or_else(|| category_path_items(path));
     Ok(Some(SenseResponse {
         sense: SenseIdentity {
             id: sense_id,
@@ -323,7 +459,7 @@ fn load_sense(
             part_of_speech,
             gloss,
         },
-        category_path: category_path_items(path),
+        category_path: display_path,
         directions,
         relations,
     }))
@@ -485,42 +621,284 @@ fn member_to_neighbor(member: &RankedMember) -> Neighbor {
     }
 }
 
-fn semantic_relations(
+fn active_generated_run(connection: &Connection) -> rusqlite::Result<Option<i64>> {
+    connection
+        .query_row(
+            "SELECT generation_run_id FROM active_generation_runs WHERE slot = 'semantic'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+fn selected_generated_run(
+    connection: &Connection,
+    preview_run_id: Option<i64>,
+) -> rusqlite::Result<Option<i64>> {
+    match preview_run_id {
+        Some(run_id) => Ok(Some(run_id)),
+        None => active_generated_run(connection),
+    }
+}
+
+fn generated_category_path_for_sense(
     connection: &Connection,
     internal_sense_id: i64,
-) -> rusqlite::Result<Vec<SemanticRelation>> {
+    generated_run_id: Option<i64>,
+) -> rusqlite::Result<Option<Vec<CategoryItem>>> {
+    let Some(run_id) = generated_run_id else {
+        return Ok(None);
+    };
+    let selected = connection
+        .query_row(
+            "SELECT category.slug, category.name
+             FROM generated_categories category
+             JOIN generated_category_candidates candidate_link
+               ON candidate_link.generation_run_id = category.generation_run_id
+              AND candidate_link.category_slug = category.slug
+             JOIN mapping_synset_accounting accounting
+               ON accounting.generation_run_id = candidate_link.generation_run_id
+              AND accounting.candidate_id = candidate_link.candidate_id
+             JOIN sense_synsets membership ON membership.synset_id = accounting.synset_id
+             WHERE category.generation_run_id = ?1 AND membership.sense_id = ?2
+               AND accounting.terminal_status = 'enriched'
+             ORDER BY category.confidence DESC, category.slug
+             LIMIT 1",
+            params![run_id, internal_sense_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((mut slug, name)) = selected else {
+        return Ok(None);
+    };
+    let mut generated_current_first = vec![CategoryItem {
+        id: slug.clone(),
+        name,
+    }];
+    let mut seen = HashSet::from([slug.clone()]);
+    let base_parent = loop {
+        let parent = connection
+            .query_row(
+                "SELECT parent.slug, parent.name
+                 FROM generated_category_edges edge
+                 JOIN generated_categories parent
+                   ON parent.generation_run_id = edge.generation_run_id
+                  AND parent.slug = edge.parent_slug
+                 WHERE edge.generation_run_id = ?1 AND edge.child_slug = ?2
+                 ORDER BY edge.is_primary DESC, edge.parent_slug LIMIT 1",
+                params![run_id, slug],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((parent_slug, parent_name)) = parent {
+            if !seen.insert(parent_slug.clone()) {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            generated_current_first.push(CategoryItem {
+                id: parent_slug.clone(),
+                name: parent_name,
+            });
+            slug = parent_slug;
+            continue;
+        }
+        break connection
+            .query_row(
+                "SELECT parent_category_id FROM generated_category_base_parents
+                 WHERE generation_run_id = ?1 AND child_slug = ?2
+                 ORDER BY is_primary DESC, parent_category_id LIMIT 1",
+                params![run_id, slug],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+    };
+    generated_current_first.reverse();
+    let mut path = match base_parent {
+        Some(parent_id) => category_path_items(category_path(connection, parent_id)?),
+        None => Vec::new(),
+    };
+    for item in generated_current_first {
+        if !path.last().is_some_and(|existing| existing.id == item.id) {
+            path.push(item);
+        }
+    }
+    Ok(Some(path))
+}
+
+fn generated_direction_navigation(
+    connection: &Connection,
+    internal_sense_id: i64,
+    focus: &Neighbor,
+    generated_run_id: Option<i64>,
+) -> rusqlite::Result<Vec<DirectionNavigation>> {
+    let Some(run_id) = generated_run_id else {
+        return Ok(Vec::new());
+    };
     let mut statement = connection.prepare(
-        "SELECT sr.relation_type, s.source_sense_id, w.lemma,
-                COALESCE(NULLIF(s.full_gloss, ''), s.short_gloss)
-         FROM semantic_relations sr
-         JOIN senses s ON s.id = sr.to_sense_id
-         JOIN words w ON w.id = s.word_id
-         WHERE sr.from_sense_id = ?1
-         ORDER BY sr.relation_type, w.normalized_lemma",
+        "SELECT direction.slug, direction.name, direction.low_label,
+                direction.high_label, ranking.ranking_id
+         FROM generated_ranking_members focus_member
+         JOIN generated_rankings ranking
+           ON ranking.generation_run_id = focus_member.generation_run_id
+          AND ranking.ranking_id = focus_member.ranking_id
+         JOIN generated_directions direction
+           ON direction.generation_run_id = ranking.generation_run_id
+          AND direction.slug = ranking.direction_slug
+         JOIN generated_category_directions binding
+           ON binding.generation_run_id = ranking.generation_run_id
+          AND binding.category_slug = ranking.category_slug
+          AND binding.direction_slug = ranking.direction_slug
+         WHERE focus_member.generation_run_id = ?1 AND focus_member.sense_id = ?2
+         ORDER BY binding.priority DESC, direction.name, ranking.ranking_id",
+    )?;
+    let bindings = statement
+        .query_map(params![run_id, internal_sense_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut directions = Vec::new();
+    for (slug, name, low_label, high_label, ranking_id) in bindings {
+        let members = generated_ranking_members(connection, run_id, &ranking_id)?;
+        let Some(focus_rank) = members
+            .iter()
+            .find(|member| member.internal_sense_id == internal_sense_id)
+            .map(|member| member.rank_group)
+        else {
+            continue;
+        };
+        directions.push(DirectionNavigation {
+            id: slug,
+            name,
+            low_label,
+            high_label,
+            lower: members
+                .iter()
+                .filter(|member| member.rank_group < focus_rank)
+                .rev()
+                .map(member_to_neighbor)
+                .collect(),
+            focus: focus.clone(),
+            higher: members
+                .iter()
+                .filter(|member| member.rank_group > focus_rank)
+                .map(member_to_neighbor)
+                .collect(),
+        });
+    }
+    Ok(directions)
+}
+
+fn generated_ranking_members(
+    connection: &Connection,
+    run_id: i64,
+    ranking_id: &str,
+) -> rusqlite::Result<Vec<RankedMember>> {
+    let mut statement = connection.prepare(
+        "SELECT sense.id, sense.source_sense_id, word.lemma,
+                COALESCE(NULLIF(sense.full_gloss, ''), sense.short_gloss),
+                member.rank_group
+         FROM generated_ranking_members member
+         JOIN senses sense ON sense.id = member.sense_id
+         JOIN words word ON word.id = sense.word_id
+         WHERE member.generation_run_id = ?1 AND member.ranking_id = ?2
+         ORDER BY member.rank_group, word.normalized_lemma, sense.id",
     )?;
     statement
-        .query_map([internal_sense_id], |row| {
-            Ok(SemanticRelation {
-                relation_type: row.get(0)?,
-                target: Neighbor {
-                    sense_id: row.get(1)?,
-                    word: row.get(2)?,
-                    gloss: row.get(3)?,
-                },
+        .query_map(params![run_id, ranking_id], |row| {
+            Ok(RankedMember {
+                internal_sense_id: row.get(0)?,
+                sense_id: row.get(1)?,
+                word: row.get(2)?,
+                gloss: row.get(3)?,
+                rank_group: row.get(4)?,
             })
         })?
         .collect()
 }
 
+fn semantic_relations(
+    connection: &Connection,
+    internal_sense_id: i64,
+    generated_run_id: Option<i64>,
+) -> rusqlite::Result<Vec<SemanticRelation>> {
+    let active_run_id = generated_run_id.unwrap_or(-1);
+    let mut statement = connection.prepare(
+        "SELECT relation.relation_type, sense.source_sense_id, word.lemma,
+                COALESCE(NULLIF(sense.full_gloss, ''), sense.short_gloss),
+                word.normalized_lemma
+         FROM semantic_relations relation
+         JOIN senses sense ON sense.id = relation.to_sense_id
+         JOIN words word ON word.id = sense.word_id
+         WHERE relation.from_sense_id = ?1
+         UNION ALL
+         SELECT relation.relation_type, sense.source_sense_id, word.lemma,
+                COALESCE(NULLIF(sense.full_gloss, ''), sense.short_gloss),
+                word.normalized_lemma
+         FROM source_sense_relations relation
+         JOIN senses sense ON sense.id = relation.to_sense_id
+         JOIN words word ON word.id = sense.word_id
+         WHERE relation.from_sense_id = ?1
+           AND relation.relation_type IN (
+               'antonym', 'derivation', 'pertainym', 'participle', 'similar', 'also'
+           )
+         UNION ALL
+         SELECT relation.relation_type, sense.source_sense_id, word.lemma,
+                COALESCE(NULLIF(sense.full_gloss, ''), sense.short_gloss),
+                word.normalized_lemma
+         FROM generated_semantic_relations relation
+         JOIN senses sense ON sense.id = relation.to_sense_id
+         JOIN words word ON word.id = sense.word_id
+         WHERE relation.generation_run_id = ?2 AND relation.from_sense_id = ?1
+         ORDER BY 1, 5",
+    )?;
+    let rows = statement.query_map(params![internal_sense_id, active_run_id], |row| {
+        Ok(SemanticRelation {
+            relation_type: row.get(0)?,
+            target: Neighbor {
+                sense_id: row.get(1)?,
+                word: row.get(2)?,
+                gloss: row.get(3)?,
+            },
+        })
+    })?;
+    let mut seen = HashSet::new();
+    let mut relations = Vec::new();
+    for row in rows {
+        let relation = row?;
+        if seen.insert((
+            relation.relation_type.clone(),
+            relation.target.sense_id.clone(),
+        )) {
+            relations.push(relation);
+        }
+    }
+    Ok(relations)
+}
+
 fn load_coverage(connection: &Connection) -> rusqlite::Result<CoverageReport> {
     let words = connection.query_row("SELECT COUNT(*) FROM words", [], |row| row.get(0))?;
     let senses = connection.query_row("SELECT COUNT(*) FROM senses", [], |row| row.get(0))?;
+    let source_synsets =
+        connection.query_row("SELECT COUNT(*) FROM synsets", [], |row| row.get(0))?;
+    let source_synset_relations =
+        connection.query_row("SELECT COUNT(*) FROM source_relations", [], |row| {
+            row.get(0)
+        })?;
+    let source_sense_relations =
+        connection.query_row("SELECT COUNT(*) FROM source_sense_relations", [], |row| {
+            row.get(0)
+        })?;
     let categorized_senses = connection.query_row(
         "SELECT COUNT(DISTINCT sense_id) FROM sense_categories",
         [],
         |row| row.get(0),
     )?;
-    let senses_with_directions = connection.query_row(
+    let manual_senses_with_directions: i64 = connection.query_row(
         "WITH RECURSIVE memberships(sense_id, category_id, is_origin) AS (
              SELECT sense_id, category_id, 1 FROM sense_categories
              UNION
@@ -535,7 +913,18 @@ fn load_coverage(connection: &Connection) -> rusqlite::Result<CoverageReport> {
         [],
         |row| row.get(0),
     )?;
-    let senses_with_navigable_neighbors = connection.query_row(
+    let active_mapping_run = active_generated_run(connection)?;
+    let generated_senses_with_directions = match active_mapping_run {
+        Some(run_id) => connection.query_row(
+            "SELECT COUNT(DISTINCT sense_id) FROM generated_ranking_members
+             WHERE generation_run_id = ?1",
+            [run_id],
+            |row| row.get(0),
+        )?,
+        None => 0,
+    };
+    let senses_with_directions = manual_senses_with_directions + generated_senses_with_directions;
+    let manual_senses_with_navigable_neighbors: i64 = connection.query_row(
         "SELECT COUNT(DISTINCT member.sense_id)
          FROM direction_ranking_members member
          WHERE EXISTS (
@@ -546,24 +935,56 @@ fn load_coverage(connection: &Connection) -> rusqlite::Result<CoverageReport> {
         [],
         |row| row.get(0),
     )?;
+    let generated_senses_with_navigable_neighbors = match active_mapping_run {
+        Some(run_id) => connection.query_row(
+            "SELECT COUNT(DISTINCT member.sense_id)
+             FROM generated_ranking_members member
+             WHERE member.generation_run_id = ?1
+               AND EXISTS (
+                   SELECT 1 FROM generated_ranking_members other
+                   WHERE other.generation_run_id = member.generation_run_id
+                     AND other.ranking_id = member.ranking_id
+                     AND other.rank_group <> member.rank_group
+               )",
+            [run_id],
+            |row| row.get(0),
+        )?,
+        None => 0,
+    };
+    let senses_with_navigable_neighbors =
+        manual_senses_with_navigable_neighbors + generated_senses_with_navigable_neighbors;
     let categories =
         connection.query_row("SELECT COUNT(*) FROM categories", [], |row| row.get(0))?;
     let directions =
         connection.query_row("SELECT COUNT(*) FROM directions", [], |row| row.get(0))?;
+    let mapping_runs = connection.query_row(
+        "SELECT COUNT(*) FROM generation_runs WHERE kind = 'semantic-mapping'",
+        [],
+        |row| row.get(0),
+    )?;
+    let mapping_jobs =
+        connection.query_row("SELECT COUNT(*) FROM mapping_jobs", [], |row| row.get(0))?;
     let validation_errors = connection.query_row(
         "SELECT COUNT(*) FROM validation_results
-         WHERE status NOT IN ('ok', 'passed', 'valid')",
-        [],
+         WHERE status NOT IN ('ok', 'passed', 'valid', 'warning')
+           AND (generation_run_id IS NULL OR generation_run_id = ?1)",
+        [active_mapping_run.unwrap_or(-1)],
         |row| row.get(0),
     )?;
     Ok(CoverageReport {
         words,
         senses,
+        source_synsets,
+        source_synset_relations,
+        source_sense_relations,
         categorized_senses,
         senses_with_directions,
         senses_with_navigable_neighbors,
         categories,
         directions,
+        mapping_runs,
+        mapping_jobs,
+        active_mapping_run,
         validation_errors,
     })
 }
@@ -643,7 +1064,9 @@ mod tests {
   <Lexicon id="oewn" language="en" version="test">
     <LexicalEntry id="oewn-entity-n">
       <Lemma writtenForm="sample entity" partOfSpeech="n"/>
-      <Sense id="oewn-sample_entity__1.00.00.." synset="oewn-test-root-n"/>
+      <Sense id="oewn-sample_entity__1.00.00.." synset="oewn-test-root-n">
+        <SenseRelation relType="derivation" target="oewn-sample_chair__1.00.00.."/>
+      </Sense>
     </LexicalEntry>
     <LexicalEntry id="oewn-chair-n">
       <Lemma writtenForm="sample chair" partOfSpeech="n"/>
@@ -672,7 +1095,17 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.words, 2);
         assert_eq!(first.senses, 2);
+        assert_eq!(first.sense_relations, 1);
         assert_eq!(first.unresolved_relations, 0);
+        assert_eq!(first.unresolved_sense_relations, 0);
+
+        let connection = Connection::open(database.path.as_ref()).expect("open imported database");
+        let imported_sense_relations: i64 = connection
+            .query_row("SELECT COUNT(*) FROM source_sense_relations", [], |row| {
+                row.get(0)
+            })
+            .expect("count imported sense relations");
+        assert_eq!(imported_sense_relations, 1);
 
         let chair = database
             .word("sample chair".to_owned())

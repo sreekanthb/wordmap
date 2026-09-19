@@ -63,6 +63,17 @@ source
 
 Preserve hypernym/hyponym and other useful WordNet relations.
 
+### `source_sense_relations`
+
+```text
+from_sense_id
+to_sense_id
+relation_type
+source
+```
+
+This is distinct from synset relations and retains OEWN lexical assertions such as derivation, antonym and pertainym.
+
 ## Semantic category layer
 
 ### `categories`
@@ -205,6 +216,22 @@ message
 generation_run_id
 created_at
 ```
+
+## Mapping pipeline and publication overlay
+
+Migration `002_mapping_pipeline.sql` adds a versioned generated layer without rewriting the source or fixture layers.
+
+- `mapping_run_metadata` freezes source version/checksum, algorithm version, code revision and work directory.
+- `mapping_jobs` is the authoritative resumable queue. Each job stores its stage, bounded input, SHA-256 input hash, output, attempts and error state.
+- `mapping_candidates` and `mapping_synset_accounting` guarantee that every source synset has an explicit run outcome.
+- `generated_categories` plus root/candidate/edge tables bridge accepted user-facing categories to source categories.
+- `generated_directions` and `generated_category_directions` hold accepted run-scoped direction definitions and bindings.
+- `mapping_direction_proposals` quarantines novel direction slugs until explicit approval or rejection.
+- participant and rank-constraint tables retain applicability decisions and batch-local ordinal evidence.
+- `generated_rankings` and `generated_ranking_members` are the active-query projection expanded from synsets to senses.
+- `active_generation_runs` selects the single generated semantic layer visible to the application. Activation and rollback update this pointer; they do not copy or destroy generated rows.
+
+Normal semantic reads combine source/manual assertions with only the selected active generated run. Staged, failed and superseded runs stay inspectable but cannot leak into the UI.
 
 ## Derived neighbor view
 

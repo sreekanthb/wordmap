@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "jobId", "inputHash", "directionSlug", "orderedGroups", "excluded", "confidence"],
+  "properties": {
+    "schemaVersion": {"type": "integer"},
+    "runId": {"type": "integer"},
+    "jobId": {"type": "string"},
+    "inputHash": {"type": "string"},
+    "directionSlug": {"type": "string"},
+    "orderedGroups": {
+      "type": "array",
+      "items": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["synsetId", "reason"],
+        "properties": {
+          "synsetId": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    },
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  }
+}

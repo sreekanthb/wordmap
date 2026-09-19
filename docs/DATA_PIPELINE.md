@@ -1,12 +1,14 @@
 # Data Pipeline
 
-The execution-ready corpus plan, job contracts, quality gates, rollout order, and bounded GPT-5.5 task sequence are defined in `WORDNET_MAPPING_PLAN.md`. This file states the stable pipeline requirements; the mapping plan controls implementation order.
+The execution-ready corpus plan, job contracts, quality gates, rollout order, and runtime-selected Codex task sequence are defined in `WORDNET_MAPPING_PLAN.md`. This file states the stable pipeline requirements; the mapping plan controls implementation order.
 
 ## Objective
 
 Populate WordMap broadly from WordNet, then enrich it with category-specific semantic directions and rankings.
 
 The pipeline must be resumable and inspectable.
+
+The implementation is exposed through `wordmap map ...`; the operator sequence, file layout and external worker contract are in `MAPPING_RUNBOOK.md`. SQLite is the authoritative job ledger. Files below `.wordmap-work/` are disposable handoff copies and are intentionally ignored by Git.
 
 ## Phase 1 — import lexical source
 
@@ -85,6 +87,8 @@ Example:
 
 Deduplicate directions globally where meanings are equivalent.
 
+New direction slugs are review proposals, not active definitions. Reusing a registered slug is imported immediately; inventing a slug puts the direction job into `needs_review` until an operator approves or rejects it.
+
 Examples likely to collapse:
 
 ```text
@@ -101,6 +105,8 @@ For each category + direction:
 3. ask the model for an ordering or tied groups
 4. validate references against known sense IDs
 5. persist ranking
+
+Applicability is a separate, bounded stage before ranking. Each supplied synset must be classified exactly once as included, excluded with a reason, or `needs_review`. Review items are held out of activation accounting rather than silently treated as rankable.
 
 Prefer:
 
@@ -170,6 +176,10 @@ Coverage is more important than hiding errors.
 - Retry malformed responses with bounded retries.
 - Never let one generation failure abort the entire corpus.
 - Emit failed batch manifests for reruns.
+- Pack four to eight independent bounded items into one stateless provider request, while retaining one authoritative job row, input hash and output object per item.
+- Cap ordinary categories at their best one or two directions.
+- Retrieve a bounded relevant direction subset for generation, but compare novel proposals against the complete registry during independent review.
+- For untouched full-corpus scopes, prefer the fused semantic-map contract described in `WORDNET_MAPPING_PLAN.md` so definitions are not resent across four model calls.
 
 ## Overnight-build principle
 

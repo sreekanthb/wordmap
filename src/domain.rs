@@ -61,6 +61,7 @@ pub struct CategoryResponse {
     pub words: Vec<CategoryWord>,
     pub total: usize,
     pub limit: usize,
+    pub page: usize,
     pub truncated: bool,
 }
 
