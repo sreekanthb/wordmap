@@ -44,18 +44,24 @@ https://apps.microsoft.com/detail/9NBLGGH4NNS1
 "@
 }
 
-Write-Step "Installing Git"
+if (Get-Command git.exe -ErrorAction SilentlyContinue) {
+    Write-Step "Git is already installed"
+    git --version
+}
+else {
+    Write-Step "Installing Git"
 
-Invoke-CheckedCommand "winget.exe" @(
-    "install",
-    "--exact",
-    "--id", "Git.Git",
-    "--source", "winget",
-    "--accept-package-agreements",
-    "--accept-source-agreements",
-    "--silent",
-    "--disable-interactivity"
-)
+    Invoke-CheckedCommand "winget.exe" @(
+        "install",
+        "--exact",
+        "--id", "Git.Git",
+        "--source", "winget",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--silent",
+        "--disable-interactivity"
+    )
+}
 
 Write-Step "Installing Microsoft C++ Build Tools"
 

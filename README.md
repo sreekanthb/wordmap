@@ -80,9 +80,11 @@ For another distribution, install its Git, curl, C compiler, and linker packages
 
 The repository includes a PowerShell setup script that installs Git, the Microsoft C++ Build Tools with the **Desktop development with C++** workload, and the stable Rust MSVC toolchain.
 
-Open **PowerShell as Administrator**, change to the extracted or cloned WordMap directory, and copy and paste:
+Install [Git for Windows](https://git-scm.com/download/win) first if `git --version` is not already available. Then open **PowerShell as Administrator** and copy and paste this complete sequence to clone WordMap and start its installer:
 
 ```powershell
+git clone https://github.com/sreekanthb/wordmap.git
+Set-Location .\wordmap
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\bin\setup-wordmap-windows.ps1
 ```
@@ -105,10 +107,10 @@ cargo --version
 
 ## Get the source
 
-Clone this repository and enter its root directory. Replace `<repository-url>` with the URL supplied by the repository host:
+Clone this repository and enter its root directory:
 
 ```sh
-git clone <repository-url> wordmap
+git clone https://github.com/sreekanthb/wordmap.git
 cd wordmap
 ```
 
